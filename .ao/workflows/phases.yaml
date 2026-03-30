@@ -1,0 +1,295 @@
+phases:
+  scan-infrastructure:
+    mode: command
+    directive: |
+      Run the infrastructure discovery script to catalog all infrastructure-related files
+      in the input/ directory. The script outputs workspace/infra-manifest.json.
+    command:
+      program: bash
+      args: ["-c", "mkdir -p workspace && bash scripts/scan-infra.sh input/ workspace/infra-manifest.json"]
+      cwd_mode: project_root
+      timeout_secs: 60
+    capabilities:
+      mutates_state: false
+      writes_files: true
+
+  catalog-setup:
+    mode: agent
+    agent: infra-scanner
+    directive: |
+      Read workspace/infra-manifest.json to see what infrastructure files were discovered.
+      Then read each file listed in the manifest.
+      Produce workspace/infra-catalog.md with a comprehensive documentation of the current setup.
+
+      Structure the catalog with these sections:
+      ## Summary
+      Brief overview of what was found (infrastructure maturity, major gaps).
+
+      ## Container Setup
+      Document every Dockerfile and docker-compose file found — base images, stages, exposed ports,
+      user configuration, healthchecks, resource limits.
+
+      ## CI/CD Pipeline
+      Document all CI/CD configuration found — what triggers exist, what steps run,
+      what's missing (testing, security scanning, caching, etc.).
+
+      ## Infrastructure-as-Code
+      Document any Terraform, Ansible, CloudFormation, or other IaC found.
+
+      ## Deployment Configuration
+      Deployment scripts, Kubernetes manifests, systemd units, etc.
+
+      ## Monitoring & Observability
+      Any health checks, metrics endpoints, log configuration, alerting.
+
+      ## Security Posture
+      Note obvious security issues observed (hardcoded values, root containers, etc.).
+
+      Be specific — quote actual file paths and configuration values.
+    capabilities:
+      mutates_state: false
+      writes_files: true
+      requires_commit: false
+
+  analyze-improvements:
+    mode: agent
+    agent: improvement-analyst
+    directive: |
+      Read workspace/infra-catalog.md and systematically identify infrastructure improvements.
+
+      Use sequential-thinking to work through each area methodically before writing output.
+
+      Output workspace/improvement-plan.json with this exact schema:
+      {
+        "summary": {
+          "project_name": "string",
+          "scan_date": "ISO date string",
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0,
+          "total": 0
+        },
+        "improvements": [
+          {
+            "id": "IMP-001",
+            "area": "containerization|ci_cd|iac|monitoring|security|networking|reliability",
+            "priority": "critical|high|medium|low",
+            "title": "string",
+            "current_state": "string - what exists now",
+            "proposed_change": "string - what to do",
+            "effort": "trivial|small|medium|large",
+            "risk": "low|medium|high",
+            "files_affected": ["string - file paths that will be created or modified"]
+          }
+        ]
+      }
+
+      Focus on actionable, concrete improvements. Aim for 8-15 findings.
+    capabilities:
+      mutates_state: false
+      writes_files: true
+      requires_commit: false
+
+  generate-iac:
+    mode: agent
+    agent: iac-generator
+    directive: |
+      Read workspace/improvement-plan.json and workspace/infra-catalog.md.
+      If workspace/security-report.json exists, also read it — address any rework feedback
+      from the security reviewer before regenerating files.
+
+      For each improvement in the plan:
+      1. Generate the actual file content
+      2. Write to workspace/proposed-changes/<target-path>
+         (mirror the target directory structure, e.g., a fix for input/Dockerfile
+          goes to workspace/proposed-changes/input/Dockerfile)
+
+      After generating all files, write workspace/change-manifest.json:
+      {
+        "generated_at": "ISO timestamp",
+        "total_files": 0,
+        "files": [
+          {
+            "source": "workspace/proposed-changes/input/Dockerfile",
+            "target": "input/Dockerfile",
+            "action": "modify|create",
+            "improvement_ids": ["IMP-001"],
+            "description": "string"
+          }
+        ]
+      }
+
+      Important rules:
+      - Use pinned versions for all base images and GitHub Actions
+      - Never hardcode secrets — use ${{ secrets.NAME }} for GitHub Actions, env var references elsewhere
+      - Add inline comments for non-obvious decisions
+      - For Dockerfiles: use non-root USER, multi-stage builds where applicable, COPY --chown
+      - For GitHub Actions: pin all actions to SHA or at minimum @v3+ tags, never @master
+    capabilities:
+      mutates_state: false
+      writes_files: true
+      requires_commit: false
+    retry_policy:
+      max_attempts: 3
+      on_failure: stop
+
+  validate-iac:
+    mode: command
+    directive: |
+      Validate all generated IaC files for syntax correctness.
+      Exits 0 on pass, non-zero on failure.
+    command:
+      program: bash
+      args: ["-c", "bash scripts/validate-iac.sh workspace/proposed-changes workspace/validation-results.json"]
+      cwd_mode: project_root
+      timeout_secs: 120
+    capabilities:
+      mutates_state: false
+      writes_files: true
+
+  security-review:
+    mode: agent
+    agent: security-reviewer
+    directive: |
+      Conduct a thorough security review of all proposed IaC changes.
+
+      1. Read workspace/change-manifest.json to see what files were generated
+      2. Read ALL files in workspace/proposed-changes/ (every file, not just a sample)
+      3. Read workspace/improvement-plan.json for context on what was intended
+      4. Use sequential-thinking to systematically check each security domain
+
+      Produce workspace/security-report.json:
+      {
+        "verdict": "approve|rework|reject",
+        "risk_level": "low|medium|high|critical",
+        "reviewed_at": "ISO timestamp",
+        "findings": [
+          {
+            "id": "SEC-001",
+            "severity": "critical|high|medium|low|info",
+            "category": "secrets|iam|container|network|encryption|supply_chain|ci_cd",
+            "file": "string - relative path",
+            "line": null,
+            "finding": "string - what the issue is",
+            "recommendation": "string - how to fix it"
+          }
+        ],
+        "summary": "string - overall security assessment"
+      }
+
+      Verdict rules:
+      - approve: no critical findings, no high findings (or all high findings are acceptable with justification)
+      - rework: one or more high findings that must be addressed
+      - reject: any critical findings (hardcoded secrets, admin IAM wildcard, etc.)
+
+      Your decision_contract output must include:
+      - verdict: approve | rework | reject
+      - reasoning: explain your verdict (reference specific finding IDs)
+    capabilities:
+      mutates_state: false
+      writes_files: true
+      requires_commit: false
+    decision_contract:
+      required_fields: [verdict, reasoning]
+
+  manual-approval:
+    mode: manual
+    directive: |
+      ## Manual Approval Required
+
+      The DevOps audit pipeline has completed its automated checks and is ready for human review.
+
+      ### Please review the following before approving:
+
+      1. **workspace/improvement-plan.json** — What improvements are proposed
+      2. **workspace/security-report.json** — Security findings from the automated review
+      3. **workspace/proposed-changes/** — The actual generated IaC files
+
+      ### Decision options:
+
+      - **apply** — Approved. Proceed to apply changes and create a GitHub PR.
+      - **rework** — Send back to the IaC generator with your feedback notes.
+        (Add a file at workspace/human-feedback.md explaining what to change)
+      - **abort** — Cancel the operation. No changes will be applied.
+
+      Review carefully — these changes will be applied to your infrastructure.
+    decision_contract:
+      required_fields: [verdict, reasoning]
+
+  apply-changes:
+    mode: agent
+    agent: change-applier
+    directive: |
+      Apply the approved infrastructure changes and create a GitHub pull request.
+
+      1. Read workspace/change-manifest.json for the list of files to apply
+      2. Read workspace/security-report.json for the security summary to include in the PR
+      3. Read workspace/improvement-plan.json for the improvement summary
+
+      Steps:
+      a. For each file in change-manifest.json: copy from source to target path in the repo
+      b. Use GitHub MCP to create branch: infra/devops-audit-{YYYY-MM-DD}
+      c. Stage and commit each file with message format:
+         "infra: {description from change manifest} [IMP-{ids}]"
+      d. Create pull request with:
+         - Title: "infra: apply devops audit improvements ({N} changes)"
+         - Body: full audit summary (improvements list, security findings, file changes)
+
+      After creating the PR, write workspace/apply-log.json:
+      {
+        "applied_at": "ISO timestamp",
+        "branch": "string",
+        "pr_url": "string",
+        "pr_number": 0,
+        "commits": ["string - SHA"],
+        "files_applied": 0
+      }
+    capabilities:
+      mutates_state: true
+      writes_files: true
+      requires_commit: false
+
+  generate-report:
+    mode: agent
+    agent: reporter
+    directive: |
+      Generate the final audit report by reading all workspace artifacts.
+
+      Required inputs (read each):
+      - workspace/infra-catalog.md
+      - workspace/improvement-plan.json
+      - workspace/security-report.json
+      - workspace/apply-log.json (may not exist if no changes applied)
+      - templates/audit-report-template.md (for structure guidance)
+
+      Write output/audit-report.md following the template structure.
+
+      The report must include:
+      1. Executive Summary (2-3 non-technical sentences)
+      2. Scan Scope (what directory was audited, how many files found)
+      3. Infrastructure Overview (table of what exists)
+      4. Improvements Identified (table: ID | Priority | Area | Title | Effort)
+      5. Security Findings (table: ID | Severity | Category | Finding)
+      6. Changes Applied (if apply-log.json exists: PR link, list of changes)
+      7. Recommendations for Follow-up (what this run didn't address)
+
+      Make the report readable for both engineers and engineering managers.
+      Include actual file paths and specific finding details.
+    capabilities:
+      mutates_state: false
+      writes_files: true
+      requires_commit: false
+
+  finalize:
+    mode: command
+    directive: |
+      Assemble the final output package and print a summary.
+    command:
+      program: bash
+      args: ["-c", "bash scripts/finalize.sh workspace/ output/"]
+      cwd_mode: project_root
+      timeout_secs: 30
+    capabilities:
+      mutates_state: false
+      writes_files: true

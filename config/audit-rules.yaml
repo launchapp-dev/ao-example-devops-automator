@@ -1,0 +1,142 @@
+# audit-rules.yaml — Security and best-practice rules for the DevOps Automator
+# These rules guide the security-reviewer and improvement-analyst agents.
+
+version: "1.0"
+
+containerization:
+  rules:
+    - id: "CONT-001"
+      name: "no-root-user"
+      description: "Containers must not run as root (UID 0)"
+      severity: high
+      check: "Dockerfile must have USER directive with non-root user"
+
+    - id: "CONT-002"
+      name: "no-latest-tag"
+      description: "Base images must use pinned version tags, not :latest"
+      severity: high
+      check: "FROM statements must specify explicit version tag"
+
+    - id: "CONT-003"
+      name: "multi-stage-build"
+      description: "Production images should use multi-stage builds to minimize attack surface"
+      severity: medium
+      check: "Dockerfile should have multiple FROM statements (builder + runtime)"
+
+    - id: "CONT-004"
+      name: "healthcheck-required"
+      description: "All services should define a HEALTHCHECK"
+      severity: medium
+      check: "Dockerfile must include HEALTHCHECK instruction"
+
+    - id: "CONT-005"
+      name: "no-unnecessary-packages"
+      description: "Do not install unnecessary packages (curl, wget, git) in production images"
+      severity: low
+      check: "Production stage should not install debugging tools"
+
+ci_cd:
+  rules:
+    - id: "CI-001"
+      name: "security-scanning"
+      description: "CI pipeline must include container/dependency vulnerability scanning"
+      severity: high
+      check: "Pipeline must run trivy, snyk, or equivalent security scanner"
+
+    - id: "CI-002"
+      name: "pinned-action-versions"
+      description: "GitHub Actions must use pinned versions, not mutable tags"
+      severity: medium
+      check: "uses: statements must pin to specific SHA or versioned tag (not @master/@main)"
+
+    - id: "CI-003"
+      name: "no-direct-production-deploy"
+      description: "Production deploys should require approval or go through staging first"
+      severity: high
+      check: "Production deployment step should have environment protection rules"
+
+    - id: "CI-004"
+      name: "dependency-caching"
+      description: "CI should cache dependencies to improve build performance"
+      severity: low
+      check: "Pipeline should use actions/cache or equivalent"
+
+    - id: "CI-005"
+      name: "test-coverage-reporting"
+      description: "CI should collect and report test coverage"
+      severity: low
+      check: "Pipeline should upload test coverage report"
+
+secrets:
+  rules:
+    - id: "SEC-001"
+      name: "no-hardcoded-credentials"
+      description: "No passwords, tokens, or API keys may appear in source files"
+      severity: critical
+      patterns:
+        - "password\\s*=\\s*['\"][^'\"]+['\"]"
+        - "secret\\s*=\\s*['\"][^'\"]+['\"]"
+        - "api_key\\s*=\\s*['\"][^'\"]+['\"]"
+        - "token\\s*=\\s*['\"][^'\"]+['\"]"
+
+    - id: "SEC-002"
+      name: "no-env-secrets-in-docker-compose"
+      description: "Docker Compose must not have credentials in environment: blocks"
+      severity: critical
+      check: "Use secrets: block or reference external .env file"
+
+    - id: "SEC-003"
+      name: "no-ssl-verification-skip"
+      description: "Do not disable TLS certificate verification"
+      severity: high
+      patterns:
+        - "curl -k"
+        - "curl --insecure"
+        - "verify=False"
+        - "rejectUnauthorized: false"
+
+networking:
+  rules:
+    - id: "NET-001"
+      name: "database-not-publicly-exposed"
+      description: "Database ports must not be exposed to the host network"
+      severity: critical
+      check: "postgres:5432, mysql:3306, mongo:27017 must not have host port mappings"
+
+    - id: "NET-002"
+      name: "cache-not-publicly-exposed"
+      description: "Redis, Memcached ports must not be exposed to the host"
+      severity: high
+      check: "redis:6379, memcached:11211 must not have host port mappings"
+
+    - id: "NET-003"
+      name: "debug-ports-not-exposed"
+      description: "Debug/profiling ports must never be in production"
+      severity: high
+      check: "Node debug port 9229, Java debug 5005, etc. must not be exposed"
+
+    - id: "NET-004"
+      name: "network-segmentation"
+      description: "Services should be segmented into internal/external networks"
+      severity: medium
+      check: "docker-compose should define explicit networks separating public and private services"
+
+reliability:
+  rules:
+    - id: "REL-001"
+      name: "restart-policy"
+      description: "All services must have a restart policy"
+      severity: medium
+      check: "docker-compose services must have restart: unless-stopped or equivalent"
+
+    - id: "REL-002"
+      name: "resource-limits"
+      description: "Services must have memory and CPU limits to prevent resource exhaustion"
+      severity: medium
+      check: "docker-compose services must have deploy.resources.limits"
+
+    - id: "REL-003"
+      name: "deployment-has-rollback"
+      description: "Deployment procedures must document and support rollback"
+      severity: high
+      check: "Deploy scripts/playbooks must include rollback procedure"

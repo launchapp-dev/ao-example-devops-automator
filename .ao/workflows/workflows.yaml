@@ -1,0 +1,66 @@
+default_workflow_ref: full-audit
+
+workflows:
+  - id: full-audit
+    name: "Full DevOps Audit"
+    description: |
+      Complete pipeline: scan → catalog → analyze → generate IaC → validate → security review
+      → manual approval → apply changes → report. Includes rework loops for validation failures
+      and security findings.
+    phases:
+      - scan-infrastructure
+      - catalog-setup
+      - analyze-improvements
+      - generate-iac
+      - validate-iac:
+          on_verdict:
+            fail:
+              target: generate-iac
+          max_rework_attempts: 2
+      - security-review:
+          on_verdict:
+            rework:
+              target: generate-iac
+            reject:
+              target: generate-iac
+          max_rework_attempts: 2
+      - manual-approval:
+          on_verdict:
+            rework:
+              target: generate-iac
+            abort:
+              target: finalize
+          max_rework_attempts: 2
+      - apply-changes
+      - generate-report
+      - finalize
+    post_success:
+      notification:
+        message: "DevOps audit complete. Report available at output/audit-report.md"
+
+  - id: audit-only
+    name: "Audit Only (No Changes)"
+    description: |
+      Scan and analyze the infrastructure without generating or applying any changes.
+      Produces workspace/improvement-plan.json and output/audit-report.md only.
+    phases:
+      - scan-infrastructure
+      - catalog-setup
+      - analyze-improvements
+      - generate-report
+      - finalize
+
+  - id: security-check
+    name: "Security Review Only"
+    description: |
+      Run the security reviewer against existing proposed changes in workspace/proposed-changes/.
+      Assumes generate-iac has already been run. Useful for re-checking after manual edits.
+    phases:
+      - security-review:
+          on_verdict:
+            rework:
+              target: security-review
+            reject:
+              target: security-review
+          max_rework_attempts: 1
+      - generate-report

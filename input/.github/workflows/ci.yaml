@@ -1,0 +1,42 @@
+# Sample CI config — intentionally incomplete:
+# 1. No security scanning (no trivy, no snyk, no semgrep)
+# 2. No dependency caching
+# 3. No artifact upload
+# 4. Checks out without pinning action SHA
+# 5. No branch protection / only runs on push to main
+# 6. No parallelization
+# 7. Missing environment variables validation
+# 8. Deploys directly without staging environment
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Setup Node
+        uses: actions/setup-node@v3
+        with:
+          node-version: "18"
+
+      - name: Install
+        run: npm install
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+      - name: Deploy to production
+        if: github.ref == 'refs/heads/main'
+        run: |
+          ssh -o StrictHostKeyChecking=no deploy@192.168.1.100 "cd /app && git pull && npm install && pm2 restart all"
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
